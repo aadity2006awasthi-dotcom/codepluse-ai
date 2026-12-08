@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import ast
 import os
+import re
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
 from pydantic import BaseModel, Field
 
 
@@ -21,6 +23,33 @@ class SandboxResult(BaseModel):
     summary: str = ""
     output: str = ""
     warnings: list[str] = Field(default_factory=list)
+
+
+def _parse_pytest_counts(output: str) -> tuple[int, int]:
+    """Extract passed and failed/error test counts from pytest CLI output."""
+    passed = 0
+    failed = 0
+    m_pass = re.search(r"(\d+)\s+passed", output)
+    m_fail = re.search(r"(\d+)\s+failed", output)
+    m_err = re.search(r"(\d+)\s+error", output)
+    if m_pass:
+        passed = int(m_pass.group(1))
+    if m_fail:
+        failed += int(m_fail.group(1))
+    if m_err:
+        failed += int(m_err.group(1))
+    return passed, failed
+
+
+def _build_safe_env(tmp_dir: Path) -> dict[str, str]:
+    """Construct a minimal subprocess environment without host API secrets."""
+    return {
+        "PATH": os.environ.get("PATH", ""),
+        "SYSTEMROOT": os.environ.get("SYSTEMROOT", ""),
+        "TEMP": str(tmp_dir),
+        "TMP": str(tmp_dir),
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
 
 
 def verify_python_with_tests(refactored_code: str, generated_tests: str) -> SandboxResult:
@@ -57,24 +86,17 @@ def verify_python_with_tests(refactored_code: str, generated_tests: str) -> Sand
         tmp_path = Path(tmp_dir)
         (tmp_path / "solution.py").write_text(refactored_code, encoding="utf-8")
 
-        # Ensure generated tests can import `solution` cleanly even if written against target module
-        test_header = "import sys\nfrom pathlib import Path\nsys.path.insert(0, str(Path(__file__).resolve().parent))\n"
+        test_header = (
+            "import sys\nfrom pathlib import Path\n"
+            "sys.path.insert(0, str(Path(__file__).resolve().parent))\n"
+        )
         (tmp_path / "test_solution.py").write_text(test_header + generated_tests, encoding="utf-8")
-
-        # Minimal isolated environment so host secrets (like GEMINI_API_KEY) are never exposed to tested code
-        safe_env = {
-            "PATH": os.environ.get("PATH", ""),
-            "SYSTEMROOT": os.environ.get("SYSTEMROOT", ""),
-            "TEMP": str(tmp_path),
-            "TMP": str(tmp_path),
-            "PYTHONDONTWRITEBYTECODE": "1",
-        }
 
         try:
             proc = subprocess.run(
                 [sys.executable, "-m", "pytest", "-q", "--tb=short", str(tmp_path / "test_solution.py")],
                 cwd=str(tmp_path),
-                env=safe_env,
+                env=_build_safe_env(tmp_path),
                 capture_output=True,
                 text=True,
                 timeout=8,
@@ -88,22 +110,7 @@ def verify_python_with_tests(refactored_code: str, generated_tests: str) -> Sand
             )
 
         raw_out = (proc.stdout + "\n" + proc.stderr).strip()
-        passed = 0
-        failed = 0
-        for token in raw_out.split():
-            pass
-        import re
-
-        m_pass = re.search(r"(\d+)\s+passed", raw_out)
-        m_fail = re.search(r"(\d+)\s+failed", raw_out)
-        m_err = re.search(r"(\d+)\s+error", raw_out)
-        if m_pass:
-            passed = int(m_pass.group(1))
-        if m_fail:
-            failed += int(m_fail.group(1))
-        if m_err:
-            failed += int(m_err.group(1))
-
+        passed, failed = _parse_pytest_counts(raw_out)
         summary = (
             f"Sandbox Verified: {passed} passed, {failed} failed"
             if (passed or failed)

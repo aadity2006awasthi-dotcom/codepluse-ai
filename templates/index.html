@@ -7,42 +7,44 @@
   <link rel="stylesheet" href="/static/css/app.css" />
 </head>
 <body>
-  <header class="topbar">
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+
+  <header class="topbar" role="banner">
     <div class="brand">
-      <div class="brand-orb"></div>
+      <div class="brand-orb" aria-hidden="true"></div>
       <div>
         <h1>{{ app_name }}</h1>
         <p>Deterministic AST + OWASP Security + Gemini AI Refactor + Live Sandbox Verification</p>
       </div>
     </div>
-    <div class="topbar-badges">
+    <div class="topbar-badges" aria-label="Engine Status">
       <span class="pill {{ 'safe' if gemini_configured else 'warn' }}">
         {{ 'Gemini AI Ready (' + gemini_model + ')' if gemini_configured else 'Offline AST Fallback Mode' }}
       </span>
-      <span class="pill info" id="engine-mode-pill">Hybrid Engine: Standby</span>
+      <span class="pill info" id="engine-mode-pill" aria-live="polite">Hybrid Engine: Standby</span>
     </div>
   </header>
 
-  <main class="container">
+  <main id="main-content" class="container" role="main" tabindex="-1">
     <!-- Presets Strip -->
-    <section class="preset-bar">
-      <span class="preset-label">1-Click Hackathon Demo Presets:</span>
-      <div id="preset-buttons" class="preset-buttons"></div>
+    <section class="preset-bar" aria-label="Demo Presets">
+      <span class="preset-label" id="preset-label">1-Click Hackathon Demo Presets:</span>
+      <div id="preset-buttons" class="preset-buttons" role="group" aria-labelledby="preset-label"></div>
     </section>
 
-    <section class="workspace-grid">
+    <section class="workspace-grid" aria-label="Code Input and Assessment Summary">
       <!-- Left: Input Console -->
       <div class="panel input-panel">
         <div class="panel-header">
-          <h2>Source Target</h2>
-          <div class="input-tabs">
-            <button class="tab-pill active" data-mode="paste" onclick="switchInputMode('paste', this)">Paste Code</button>
-            <button class="tab-pill" data-mode="github" onclick="switchInputMode('github', this)">GitHub Repo / File</button>
-            <button class="tab-pill" data-mode="upload" onclick="switchInputMode('upload', this)">Upload File</button>
+          <h2 id="source-target-heading">Source Target</h2>
+          <div class="input-tabs" role="tablist" aria-label="Code Input Modes">
+            <button type="button" class="tab-pill active" id="tab-mode-paste" role="tab" aria-selected="true" aria-controls="mode-paste" tabindex="0" data-mode="paste" onclick="switchInputMode('paste', this)">Paste Code</button>
+            <button type="button" class="tab-pill" id="tab-mode-github" role="tab" aria-selected="false" aria-controls="mode-github" tabindex="-1" data-mode="github" onclick="switchInputMode('github', this)">GitHub Repo / File</button>
+            <button type="button" class="tab-pill" id="tab-mode-upload" role="tab" aria-selected="false" aria-controls="mode-upload" tabindex="-1" data-mode="upload" onclick="switchInputMode('upload', this)">Upload File</button>
           </div>
         </div>
 
-        <div id="mode-paste" class="input-mode active">
+        <div id="mode-paste" class="input-mode active" role="tabpanel" aria-labelledby="tab-mode-paste">
           <div class="row-2">
             <div>
               <label class="field-label" for="filename-input">Filename (optional)</label>
@@ -64,31 +66,31 @@
           <textarea id="code-input" spellcheck="false" placeholder="Paste your Python, JS, TS, Java, or Go code here..."></textarea>
         </div>
 
-        <div id="mode-github" class="input-mode">
+        <div id="mode-github" class="input-mode" role="tabpanel" aria-labelledby="tab-mode-github" hidden>
           <label class="field-label" for="github-url-input">Public GitHub Repository or File URL</label>
-          <input id="github-url-input" type="text" placeholder="https://github.com/owner/repo or https://github.com/owner/repo/blob/main/app.py" />
-          <p class="hint">Scans up to 5 source files in a public repo, ranks security/complexity hotspots, and deep-audits the highest-risk file.</p>
+          <input id="github-url-input" type="url" aria-describedby="github-url-hint" placeholder="https://github.com/owner/repo or https://github.com/owner/repo/blob/main/app.py" />
+          <p id="github-url-hint" class="hint">Scans up to 5 source files in a public repo, ranks security/complexity hotspots, and deep-audits the highest-risk file.</p>
         </div>
 
-        <div id="mode-upload" class="input-mode">
+        <div id="mode-upload" class="input-mode" role="tabpanel" aria-labelledby="tab-mode-upload" hidden>
           <label class="field-label" for="file-upload-input">Select Source File (.py, .js, .ts, .java, .go)</label>
-          <input id="file-upload-input" type="file" accept=".py,.js,.ts,.jsx,.tsx,.java,.go,.cpp,.c" />
-          <p class="hint">Max file size: 200 KB UTF-8 source file.</p>
+          <input id="file-upload-input" type="file" aria-describedby="file-upload-hint" accept=".py,.js,.ts,.jsx,.tsx,.java,.go,.cpp,.c" />
+          <p id="file-upload-hint" class="hint">Max file size: 200 KB UTF-8 source file.</p>
         </div>
 
-        <div class="options-row">
-          <label class="check-item"><input type="checkbox" id="opt-gemini" checked /> Gemini AI Deep Refactor</label>
-          <label class="check-item"><input type="checkbox" id="opt-sandbox" checked /> Live Sandbox Pytest Proof</label>
+        <div class="options-row" role="group" aria-label="Audit Options">
+          <label class="check-item" for="opt-gemini"><input type="checkbox" id="opt-gemini" checked /> Gemini AI Deep Refactor</label>
+          <label class="check-item" for="opt-sandbox"><input type="checkbox" id="opt-sandbox" checked /> Live Sandbox Pytest Proof</label>
         </div>
 
         <div class="action-row">
-          <button id="btn-audit" class="btn btn-primary" onclick="runAudit()">Run Hybrid Audit &amp; Auto-Refactor</button>
-          <button id="btn-report" class="btn" onclick="downloadReport()" disabled>Download Report (.md)</button>
+          <button type="button" id="btn-audit" class="btn btn-primary" onclick="runAudit()">Run Hybrid Audit &amp; Auto-Refactor</button>
+          <button type="button" id="btn-report" class="btn" onclick="downloadReport()" disabled>Download Report (.md)</button>
         </div>
       </div>
 
       <!-- Right: Score Radar & Metrics -->
-      <div class="panel summary-panel">
+      <div class="panel summary-panel" aria-live="polite" id="summary-region">
         <div class="panel-header">
           <h2>Health Score &amp; Complexity Impact</h2>
           <span id="sandbox-badge" class="pill info">Sandbox: Waiting</span>
@@ -100,14 +102,17 @@
             <div class="score-number warn-text" id="score-before">--</div>
             <div class="score-sub" id="complexity-before">Complexity: --</div>
           </div>
-          <div class="score-arrow">→</div>
+          <div class="score-arrow" aria-hidden="true">→</div>
           <div class="score-box">
             <div class="score-title">After Refactor</div>
             <div class="score-number safe-text" id="score-after">--</div>
             <div class="score-sub" id="complexity-after">Complexity: --</div>
           </div>
           <div class="radar-wrap" id="radar-wrap">
-            <svg id="radar-svg" viewBox="0 0 260 220" width="260" height="220"></svg>
+            <svg id="radar-svg" role="img" aria-labelledby="radar-title radar-desc" viewBox="0 0 260 220" width="260" height="220">
+              <title id="radar-title">Code Health Radar Chart</title>
+              <desc id="radar-desc">Five-axis comparison across Security, Performance, Maintainability, Readability, and Testability.</desc>
+            </svg>
           </div>
         </div>
 
@@ -117,51 +122,52 @@
           <p id="exec-summary" class="summary-text">Click <strong>Run Hybrid Audit &amp; Auto-Refactor</strong> or choose a demo preset to inspect AST metrics, OWASP risks, Big-O improvements, side-by-side diff, and live sandbox test results.</p>
         </div>
 
-        <ul id="highlights-list" class="highlights-list"></ul>
+        <ul id="highlights-list" class="highlights-list" aria-label="Key Improvements"></ul>
       </div>
     </section>
 
     <!-- Bottom Detailed Results Tabs -->
-    <section class="panel results-panel">
+    <section class="panel results-panel" aria-labelledby="results-heading">
+      <h2 id="results-heading" class="sr-only">Detailed Audit Results</h2>
       <div class="panel-header">
-        <div class="output-tabs">
-          <button class="tab-pill active" data-out="out-diff" onclick="switchOutputTab('out-diff', this)">Side-by-Side Diff</button>
-          <button class="tab-pill" data-out="out-findings" onclick="switchOutputTab('out-findings', this)">Security &amp; AST Findings (<span id="findings-count">0</span>)</button>
-          <button class="tab-pill" data-out="out-tests" onclick="switchOutputTab('out-tests', this)">Generated Unit Tests &amp; Sandbox</button>
-          <button class="tab-pill" data-out="out-repo" onclick="switchOutputTab('out-repo', this)">GitHub Repo Hotspots</button>
+        <div class="output-tabs" role="tablist" aria-label="Audit Output Views">
+          <button type="button" class="tab-pill active" id="tab-out-diff" role="tab" aria-selected="true" aria-controls="out-diff" tabindex="0" data-out="out-diff" onclick="switchOutputTab('out-diff', this)">Side-by-Side Diff</button>
+          <button type="button" class="tab-pill" id="tab-out-findings" role="tab" aria-selected="false" aria-controls="out-findings" tabindex="-1" data-out="out-findings" onclick="switchOutputTab('out-findings', this)">Security &amp; AST Findings (<span id="findings-count">0</span>)</button>
+          <button type="button" class="tab-pill" id="tab-out-tests" role="tab" aria-selected="false" aria-controls="out-tests" tabindex="-1" data-out="out-tests" onclick="switchOutputTab('out-tests', this)">Generated Unit Tests &amp; Sandbox</button>
+          <button type="button" class="tab-pill" id="tab-out-repo" role="tab" aria-selected="false" aria-controls="out-repo" tabindex="-1" data-out="out-repo" onclick="switchOutputTab('out-repo', this)">GitHub Repo Hotspots</button>
         </div>
         <div class="copy-actions">
-          <button class="btn btn-sm" onclick="copyRefactoredCode()">Copy Improved Code</button>
-          <button class="btn btn-sm" onclick="downloadRefactoredCode()">Download Improved File</button>
+          <button type="button" class="btn btn-sm" onclick="copyRefactoredCode()">Copy Improved Code</button>
+          <button type="button" class="btn btn-sm" onclick="downloadRefactoredCode()">Download Improved File</button>
         </div>
       </div>
 
-      <div id="out-diff" class="output-pane active">
+      <div id="out-diff" class="output-pane active" role="tabpanel" aria-labelledby="tab-out-diff">
         <div id="diff-container" class="diff-container">
           <div class="empty-state">Run an audit to compare Original vs AI-Refactored code line by line.</div>
         </div>
       </div>
 
-      <div id="out-findings" class="output-pane">
+      <div id="out-findings" class="output-pane" role="tabpanel" aria-labelledby="tab-out-findings" hidden>
         <div id="findings-container" class="findings-grid">
           <div class="empty-state">No findings yet.</div>
         </div>
       </div>
 
-      <div id="out-tests" class="output-pane">
+      <div id="out-tests" class="output-pane" role="tabpanel" aria-labelledby="tab-out-tests" hidden>
         <div class="tests-layout">
           <div>
             <h3>Auto-Generated Unit Tests</h3>
-            <pre id="tests-code" class="code-block"># Generated pytest / unit tests will appear here.</pre>
+            <pre id="tests-code" class="code-block" tabindex="0"># Generated pytest / unit tests will appear here.</pre>
           </div>
           <div>
             <h3>Isolated Sandbox Execution Log</h3>
-            <pre id="sandbox-output" class="code-block">Sandbox output will appear here for Python targets.</pre>
+            <pre id="sandbox-output" class="code-block" tabindex="0">Sandbox output will appear here for Python targets.</pre>
           </div>
         </div>
       </div>
 
-      <div id="out-repo" class="output-pane">
+      <div id="out-repo" class="output-pane" role="tabpanel" aria-labelledby="tab-out-repo" hidden>
         <div id="repo-container">
           <div class="empty-state">Scan a public GitHub repository URL to rank its hotspot files.</div>
         </div>
@@ -169,7 +175,11 @@
     </section>
   </main>
 
-  <div id="toast" class="toast"></div>
+  <footer class="site-footer" role="contentinfo">
+    <span>CodePulse AI · Hybrid AST + OWASP Static Scanner + Gemini AI + Isolated Pytest Sandbox</span>
+  </footer>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
   <script src="/static/js/app.js"></script>
 </body>
 </html>

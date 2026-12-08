@@ -18,19 +18,48 @@ function esc(val) {
     .replace(/"/g, "&quot;");
 }
 
+function activateTabGroup(tabSelector, paneSelector, activeBtn, activePaneId) {
+  document.querySelectorAll(paneSelector).forEach(el => {
+    const isTarget = el.id === activePaneId;
+    el.classList.toggle("active", isTarget);
+    el.hidden = !isTarget;
+  });
+  document.querySelectorAll(tabSelector).forEach(el => {
+    const isCurrent = el === activeBtn;
+    el.classList.toggle("active", isCurrent);
+    el.setAttribute("aria-selected", isCurrent ? "true" : "false");
+    el.setAttribute("tabindex", isCurrent ? "0" : "-1");
+  });
+}
+
 function switchInputMode(mode, btn) {
   activeInputMode = mode;
-  document.querySelectorAll(".input-mode").forEach(el => el.classList.remove("active"));
-  document.querySelectorAll(".input-tabs .tab-pill").forEach(el => el.classList.remove("active"));
-  document.getElementById(`mode-${mode}`).classList.add("active");
-  if (btn) btn.classList.add("active");
+  const targetBtn = btn || document.querySelector(`.input-tabs .tab-pill[data-mode="${mode}"]`);
+  activateTabGroup(".input-tabs .tab-pill", ".input-mode", targetBtn, `mode-${mode}`);
 }
 
 function switchOutputTab(tabId, btn) {
-  document.querySelectorAll(".output-pane").forEach(el => el.classList.remove("active"));
-  document.querySelectorAll(".output-tabs .tab-pill").forEach(el => el.classList.remove("active"));
-  document.getElementById(tabId).classList.add("active");
-  if (btn) btn.classList.add("active");
+  const targetBtn = btn || document.querySelector(`.output-tabs .tab-pill[data-out="${tabId}"]`);
+  activateTabGroup(".output-tabs .tab-pill", ".output-pane", targetBtn, tabId);
+}
+
+function bindTabKeyboardNavigation(tablistSelector) {
+  const list = document.querySelector(tablistSelector);
+  if (!list) return;
+  list.addEventListener("keydown", (event) => {
+    const tabs = Array.from(list.querySelectorAll('[role="tab"]'));
+    const idx = tabs.indexOf(document.activeElement);
+    if (idx === -1) return;
+    let nextIdx = idx;
+    if (event.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
+    else if (event.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length;
+    else if (event.key === "Home") nextIdx = 0;
+    else if (event.key === "End") nextIdx = tabs.length - 1;
+    else return;
+    event.preventDefault();
+    tabs[nextIdx].focus();
+    tabs[nextIdx].click();
+  });
 }
 
 async function loadPresets() {
@@ -40,7 +69,7 @@ async function loadPresets() {
     presetsCache = data.presets || [];
     const wrap = document.getElementById("preset-buttons");
     wrap.innerHTML = presetsCache
-      .map(p => `<button class="btn btn-sm" onclick="applyPreset('${esc(p.id)}')">${esc(p.title)}</button>`)
+      .map(p => `<button type="button" class="btn btn-sm" onclick="applyPreset('${esc(p.id)}')">${esc(p.title)}</button>`)
       .join("");
     if (presetsCache.length) {
       applyPreset(presetsCache[0].id, false);
@@ -53,7 +82,7 @@ async function loadPresets() {
 function applyPreset(id, notify = true) {
   const preset = presetsCache.find(p => p.id === id);
   if (!preset) return;
-  switchInputMode("paste", document.querySelector('.input-tabs .tab-pill[data-mode="paste"]'));
+  switchInputMode("paste");
   document.getElementById("filename-input").value = preset.filename;
   document.getElementById("lang-select").value = preset.language;
   document.getElementById("code-input").value = preset.code;
@@ -62,11 +91,13 @@ function applyPreset(id, notify = true) {
 
 async function runAudit() {
   const btn = document.getElementById("btn-audit");
+  const summaryRegion = document.getElementById("summary-region");
   const useGemini = document.getElementById("opt-gemini").checked;
   const runSandbox = document.getElementById("opt-sandbox").checked;
 
   btn.disabled = true;
   btn.textContent = "Auditing & Refactoring...";
+  summaryRegion.setAttribute("aria-busy", "true");
 
   try {
     let resp;
@@ -113,6 +144,7 @@ async function runAudit() {
   } finally {
     btn.disabled = false;
     btn.textContent = "Run Hybrid Audit & Auto-Refactor";
+    summaryRegion.setAttribute("aria-busy", "false");
   }
 }
 
@@ -181,20 +213,22 @@ function renderRadarSvg(beforeScores, afterScores) {
       const angle = (-Math.PI / 2) + (idx * 2 * Math.PI / axes.length);
       return `${(cx + r * scale * Math.cos(angle)).toFixed(1)},${(cy + r * scale * Math.sin(angle)).toFixed(1)}`;
     }).join(" ");
-    return `<polygon points="${ringPts}" fill="none" stroke="rgba(148,163,184,0.22)" stroke-width="1" />`;
+    return `<polygon points="${ringPts}" fill="none" stroke="rgba(203,213,225,0.28)" stroke-width="1" />`;
   }).join("");
 
   const labels = axes.map((a, idx) => {
     const angle = (-Math.PI / 2) + (idx * 2 * Math.PI / axes.length);
     const lx = cx + (r + 22) * Math.cos(angle);
     const ly = cy + (r + 18) * Math.sin(angle);
-    return `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" fill="#94a3b8" font-size="10" text-anchor="middle">${a.label}</text>`;
+    return `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" fill="#e2e8f0" font-size="11" text-anchor="middle">${a.label}</text>`;
   }).join("");
 
   svg.innerHTML = `
+    <title id="radar-title">Code Health Radar Chart</title>
+    <desc id="radar-desc">Overall score improved from ${beforeScores.overall} to ${afterScores.overall} out of 100.</desc>
     ${rings}
-    <polygon points="${pts(beforeScores)}" fill="rgba(245,158,11,0.22)" stroke="#f59e0b" stroke-width="2" />
-    <polygon points="${pts(afterScores)}" fill="rgba(34,197,94,0.24)" stroke="#22c55e" stroke-width="2" />
+    <polygon points="${pts(beforeScores)}" fill="rgba(251,191,36,0.22)" stroke="#fbbf24" stroke-width="2" />
+    <polygon points="${pts(afterScores)}" fill="rgba(74,222,128,0.24)" stroke="#4ade80" stroke-width="2" />
     ${labels}
   `;
 }
@@ -207,8 +241,14 @@ function renderDiffTable(rows) {
   }
   wrap.innerHTML = `
     <table class="diff-table">
+      <caption class="sr-only">Side-by-side comparison of original and AI-refactored code</caption>
       <thead>
-        <tr><th class="diff-ln">#</th><th>Original Code</th><th class="diff-ln">#</th><th>AI-Improved Code</th></tr>
+        <tr>
+          <th scope="col" class="diff-ln">Old #</th>
+          <th scope="col">Original Code</th>
+          <th scope="col" class="diff-ln">New #</th>
+          <th scope="col">AI-Improved Code</th>
+        </tr>
       </thead>
       <tbody>
         ${rows.map(row => {
@@ -237,15 +277,15 @@ function renderFindings(findings) {
   }
   const sevClass = (s) => (s === "critical" || s === "high") ? "danger" : (s === "medium" ? "warn" : "info");
   wrap.innerHTML = findings.map(f => `
-    <div class="finding-card">
+    <article class="finding-card">
       <div class="finding-top">
         <span class="pill ${sevClass(f.severity)}">${esc(f.severity.toUpperCase())} · Line ${f.line}</span>
         <span class="pill info">${esc(f.cwe || f.category)} · ${esc(f.source)}</span>
       </div>
-      <h4>${esc(f.title)}</h4>
+      <h3>${esc(f.title)}</h3>
       <p>${esc(f.description)}</p>
       <div class="finding-fix">Fix: ${esc(f.recommendation)}</div>
-    </div>
+    </article>
   `).join("");
 }
 
@@ -265,7 +305,8 @@ function renderRepoScan(repoScan) {
   wrap.innerHTML = `
     <p><strong>Repository:</strong> ${esc(repoScan.repo)} · <strong>Average Health:</strong> ${repoScan.average_score}/100 · <strong>Deep-Audited Hotspot:</strong> <code>${esc(repoScan.hotspot_path)}</code></p>
     <table class="repo-table">
-      <thead><tr><th>File</th><th>Language</th><th>Score</th><th>Security</th><th>Complexity</th><th>Issues</th></tr></thead>
+      <caption class="sr-only">Scanned GitHub repository files ranked by health score</caption>
+      <thead><tr><th scope="col">File</th><th scope="col">Language</th><th scope="col">Score</th><th scope="col">Security</th><th scope="col">Complexity</th><th scope="col">Issues</th></tr></thead>
       <tbody>
         ${repoScan.files_scanned.map(f => `
           <tr>
@@ -311,4 +352,6 @@ function downloadReport() {
   downloadBlob("codepulse_audit_report.md", md);
 }
 
+bindTabKeyboardNavigation(".input-tabs");
+bindTabKeyboardNavigation(".output-tabs");
 loadPresets();

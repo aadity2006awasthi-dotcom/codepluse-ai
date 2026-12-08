@@ -47,91 +47,104 @@ class AIReviewResult(BaseModel):
     improvement_highlights: list[str] = Field(default_factory=list)
 
 
-def _deterministic_refactor(code: str, static_res: StaticAnalysisResult) -> AIReviewResult:
-    """Provide reliable, rule-based refactoring & unit test generation when Gemini is offline."""
-    lang = static_res.metrics.language
+def _refactor_python(code: str) -> tuple[str, list[str]]:
+    """Apply deterministic security and maintainability fixes to Python code."""
     refactored = code
     highlights: list[str] = []
 
+    if re.search(r"""(?i)\b(API_KEY|SECRET_KEY|PASSWORD|AUTH_TOKEN)\s*=\s*['"][^'"]+['"]""", refactored):
+        if "import os" not in refactored:
+            refactored = "import os\n" + refactored
+        refactored = re.sub(
+            r"""(?i)\b(API_KEY|SECRET_KEY|PASSWORD|AUTH_TOKEN)\s*=\s*['"][^'"]+['"]""",
+            lambda m: f'{m.group(1)} = os.getenv("{m.group(1).upper()}", "")',
+            refactored,
+        )
+        highlights.append("Moved hardcoded secrets to environment variables (`os.getenv`).")
+
+    if re.search(r"\beval\s*\(", refactored):
+        if "import ast" not in refactored:
+            refactored = "import ast\n" + refactored
+        refactored = re.sub(r"\beval\s*\(", "ast.literal_eval(", refactored)
+        highlights.append("Replaced unsafe `eval()` with `ast.literal_eval()`.")
+
+    if re.search(r"^\s*except\s*:\s*$", refactored, re.M):
+        refactored = re.sub(r"^(\s*)except\s*:\s*$", r"\1except Exception:", refactored, flags=re.M)
+        highlights.append("Replaced bare `except:` with explicit `except Exception:`.")
+
+    if re.search(r"def\s+\w+\([^)]*=\s*(\[\]|\{\})", refactored):
+        refactored = re.sub(r"(\w+)\s*=\s*(\[\]|\{\})", r"\1=None", refactored)
+        highlights.append("Replaced mutable default parameters (`[]`/`{}`) with `None`.")
+
+    if re.search(r"""execute\s*\(\s*f['"]SELECT\b[^'"]*\{(\w+)\}[^'"]*['"]\s*\)""", refactored, re.I):
+        refactored = re.sub(
+            r"""execute\s*\(\s*f(['"])(SELECT\b[^'"]*?)\{(\w+)\}([^'"]*)\1\s*\)""",
+            lambda m: f'execute("{m.group(2)}?{m.group(4)}".replace("\'?\'" , "?"), ({m.group(3)},))',
+            refactored,
+            flags=re.I,
+        )
+        highlights.append("Converted interpolated SQL query to parameterized placeholder binding.")
+
+    return refactored, highlights
+
+
+def _refactor_js_ts(code: str) -> tuple[str, list[str]]:
+    """Apply deterministic DOM XSS and eval hardening for JS/TS snippets."""
+    refactored = code
+    highlights: list[str] = []
+    if ".innerHTML" in refactored:
+        refactored = refactored.replace(".innerHTML =", ".textContent =")
+        highlights.append("Replaced `.innerHTML` sink with `.textContent` to prevent DOM XSS.")
+    if re.search(r"\beval\s*\(", refactored):
+        refactored = re.sub(r"\beval\s*\(", "JSON.parse(", refactored)
+        highlights.append("Replaced `eval()` with safe `JSON.parse()`.")
+    return refactored, highlights
+
+
+def _generate_fallback_tests(refactored: str, syntax_valid: bool) -> str:
+    """Generate runnable pytest verification tests for refactored Python modules."""
+    if not syntax_valid:
+        return ""
+    try:
+        tree = ast.parse(refactored)
+        fn_names = [n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    except SyntaxError:
+        return ""
+
+    if not fn_names:
+        return ""
+
+    first_fn = fn_names[0]
+    return (
+        "import ast\n"
+        "from pathlib import Path\n"
+        "import solution\n\n\n"
+        "def test_solution_module_loads_and_defines_function():\n"
+        f"    assert hasattr(solution, '{first_fn}')\n"
+        f"    assert callable(solution.{first_fn})\n\n\n"
+        "def test_solution_has_no_eval_or_bare_except():\n"
+        "    src = Path(__file__).with_name('solution.py').read_text(encoding='utf-8')\n"
+        "    tree = ast.parse(src)\n"
+        "    calls = [n.func.id for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)]\n"
+        "    assert 'eval' not in calls\n"
+        "    assert 'exec' not in calls\n"
+    )
+
+
+def _deterministic_refactor(code: str, static_res: StaticAnalysisResult) -> AIReviewResult:
+    """Provide reliable, rule-based refactoring & unit test generation when Gemini is offline."""
+    lang = static_res.metrics.language
     if lang == "python":
-        # Replace hardcoded secret strings with os.getenv lookup
-        if re.search(r"""(?i)\b(API_KEY|SECRET_KEY|PASSWORD|AUTH_TOKEN)\s*=\s*['"][^'"]+['"]""", refactored):
-            if "import os" not in refactored:
-                refactored = "import os\n" + refactored
-            refactored = re.sub(
-                r"""(?i)\b(API_KEY|SECRET_KEY|PASSWORD|AUTH_TOKEN)\s*=\s*['"][^'"]+['"]""",
-                lambda m: f'{m.group(1)} = os.getenv("{m.group(1).upper()}", "")',
-                refactored,
-            )
-            highlights.append("Moved hardcoded secrets to environment variables (`os.getenv`).")
-
-        # Replace unsafe eval(...) with ast.literal_eval(...)
-        if re.search(r"\beval\s*\(", refactored):
-            if "import ast" not in refactored:
-                refactored = "import ast\n" + refactored
-            refactored = re.sub(r"\beval\s*\(", "ast.literal_eval(", refactored)
-            highlights.append("Replaced unsafe `eval()` with `ast.literal_eval()`.")
-
-        # Replace bare except: with except Exception as exc:
-        if re.search(r"^\s*except\s*:\s*$", refactored, re.M):
-            refactored = re.sub(r"^(\s*)except\s*:\s*$", r"\1except Exception:", refactored, flags=re.M)
-            highlights.append("Replaced bare `except:` with explicit `except Exception:`.")
-
-        # Replace mutable default arguments in def lines
-        if re.search(r"def\s+\w+\([^)]*=\s*(\[\]|\{\})", refactored):
-            refactored = re.sub(
-                r"(\w+)\s*=\s*(\[\]|\{\})",
-                r"\1=None",
-                refactored,
-            )
-            highlights.append("Replaced mutable default parameters (`[]`/`{}`) with `None`.")
-
-        # Parameterize simple f-string SQL execute
-        if re.search(r"""execute\s*\(\s*f['"]SELECT\b[^'"]*\{(\w+)\}[^'"]*['"]\s*\)""", refactored, re.I):
-            refactored = re.sub(
-                r"""execute\s*\(\s*f(['"])(SELECT\b[^'"]*?)\{(\w+)\}([^'"]*)\1\s*\)""",
-                lambda m: f'execute("{m.group(2)}?{m.group(4)}".replace("\'?\'" , "?"), ({m.group(3)},))',
-                refactored,
-                flags=re.I,
-            )
-            highlights.append("Converted interpolated SQL query to parameterized placeholder binding.")
-
+        refactored, highlights = _refactor_python(code)
+        unit_tests = _generate_fallback_tests(refactored, static_res.metrics.syntax_valid)
     elif lang in {"javascript", "typescript"}:
-        if ".innerHTML" in refactored:
-            refactored = refactored.replace(".innerHTML =", ".textContent =")
-            highlights.append("Replaced `.innerHTML` sink with `.textContent` to prevent DOM XSS.")
-        if re.search(r"\beval\s*\(", refactored):
-            refactored = re.sub(r"\beval\s*\(", "JSON.parse(", refactored)
-            highlights.append("Replaced `eval()` with safe `JSON.parse()`.")
+        refactored, highlights = _refactor_js_ts(code)
+        unit_tests = ""
+    else:
+        refactored, highlights, unit_tests = code, [], ""
 
     if not highlights:
         highlights.append("Verified code structure with AST & OWASP static rules.")
-
-    # Generate valid runnable pytest unit tests for Python functions found via AST
-    unit_tests = ""
-    if lang == "python" and static_res.metrics.syntax_valid:
-        try:
-            tree = ast.parse(refactored)
-            fn_names = [n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
-        except SyntaxError:
-            fn_names = []
-
-        if fn_names:
-            first_fn = fn_names[0]
-            unit_tests = (
-                "import ast\n"
-                "from pathlib import Path\n"
-                "import solution\n\n\n"
-                "def test_solution_module_loads_and_defines_function():\n"
-                f"    assert hasattr(solution, '{first_fn}')\n"
-                f"    assert callable(solution.{first_fn})\n\n\n"
-                "def test_solution_has_no_eval_or_bare_except():\n"
-                "    src = Path(__file__).with_name('solution.py').read_text(encoding='utf-8')\n"
-                "    tree = ast.parse(src)\n"
-                "    calls = [n.func.id for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)]\n"
-                "    assert 'eval' not in calls\n"
-                "    assert 'exec' not in calls\n"
-            )
 
     has_nested = static_res.metrics.nested_loop_count > 0
     big_o = BigOComparison(
@@ -151,7 +164,7 @@ def _deterministic_refactor(code: str, static_res: StaticAnalysisResult) -> AIRe
         f"Hybrid static audit scanned {static_res.metrics.code_lines} lines of {lang} "
         f"(Cyclomatic Complexity: {static_res.metrics.cyclomatic_complexity}, "
         f"Critical/High issues: {crit_count}). "
-        + ("Auto-hardened risky constructs into a safer drop-in version." if highlights else "Structure looks clean.")
+        "Auto-hardened risky constructs into a safer drop-in version."
     )
 
     return AIReviewResult(

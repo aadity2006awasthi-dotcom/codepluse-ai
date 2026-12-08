@@ -13,6 +13,8 @@ def parse_github_url(url: str) -> dict[str, str]:
     """Parse a public GitHub blob or repo URL into owner, repo, branch, and path."""
     cleaned = url.strip().rstrip("/")
     parsed = urlparse(cleaned)
+    if parsed.scheme != "https":
+        raise ValueError("URL must use https://.")
     if parsed.netloc.lower() not in {"github.com", "www.github.com", "raw.githubusercontent.com"}:
         raise ValueError("URL must be a public github.com or raw.githubusercontent.com link.")
 

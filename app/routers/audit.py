@@ -48,7 +48,7 @@ def _build_markdown_report(
 ) -> str:
     """Render an exportable Markdown engineering audit report."""
     lines = [
-        f"# CodePulse AI — Security & Quality Audit Report",
+        "# CodePulse AI — Security & Quality Audit Report",
         f"- **Target:** `{target_name or 'snippet'}` ({before_static.metrics.language})",
         f"- **Generated (UTC):** {datetime.now(timezone.utc).isoformat()}",
         f"- **Engine:** `{ai_review.engine_mode}` ({ai_review.model_used})",

@@ -414,84 +414,102 @@ def _compute_scores(metrics: StaticMetrics, findings: list[Finding]) -> ScoreBre
     )
 
 
+def _collect_python_metrics(code: str, total_lines: int, code_lines: int) -> tuple[StaticMetrics, list[Finding]]:
+    """Extract AST metrics and structural findings for Python source."""
+    try:
+        tree = ast.parse(code)
+        visitor = _PythonAstVisitor()
+        visitor.visit(tree)
+        type_cov = (
+            round(visitor.annotated_params / visitor.total_params, 2)
+            if visitor.total_params > 0
+            else 1.0
+        )
+        metrics = StaticMetrics(
+            language="python",
+            total_lines=total_lines,
+            code_lines=code_lines,
+            function_count=visitor.function_count,
+            class_count=visitor.class_count,
+            cyclomatic_complexity=visitor.complexity,
+            max_nesting_depth=visitor.max_depth,
+            longest_function_lines=visitor.longest_function_lines,
+            nested_loop_count=visitor.nested_loops,
+            type_hint_coverage=type_cov,
+            syntax_valid=True,
+        )
+        return metrics, visitor.findings
+    except SyntaxError as exc:
+        syntax_error = f"Line {exc.lineno}: {exc.msg}"
+        finding = Finding(
+            id="SYN-001",
+            severity="critical",
+            category="bug",
+            line=exc.lineno or 1,
+            title="Python Syntax Error",
+            description=syntax_error,
+            recommendation="Fix syntax before running or deploying this module.",
+            source="static-ast",
+        )
+        metrics = StaticMetrics(
+            language="python",
+            total_lines=total_lines,
+            code_lines=code_lines,
+            function_count=0,
+            class_count=0,
+            cyclomatic_complexity=1,
+            max_nesting_depth=0,
+            longest_function_lines=0,
+            nested_loop_count=0,
+            type_hint_coverage=0.0,
+            syntax_valid=False,
+            syntax_error=syntax_error,
+        )
+        return metrics, [finding]
+
+
+def _collect_generic_metrics(code: str, lang: str, total_lines: int, code_lines: int) -> StaticMetrics:
+    """Estimate complexity and nesting metrics for brace-based languages."""
+    fn_count = len(re.findall(r"\b(function\s+\w+|def\s+\w+|func\s+\w+|=>\s*\{)", code))
+    cls_count = len(re.findall(r"\bclass\s+\w+", code))
+    complexity = 1 + len(re.findall(r"\b(if|else if|elif|for|while|case|catch|\?\s*:|&&|\|\|)\b", code))
+    depth = 0
+    max_depth = 0
+    for ch in code:
+        if ch == "{":
+            depth += 1
+            max_depth = max(max_depth, depth)
+        elif ch == "}":
+            depth = max(0, depth - 1)
+    nested_loops = len(re.findall(r"\b(for|while)\b[^{]*\{[^}]*\b(for|while)\b", code, re.S))
+    return StaticMetrics(
+        language=lang,
+        total_lines=total_lines,
+        code_lines=code_lines,
+        function_count=fn_count,
+        class_count=cls_count,
+        cyclomatic_complexity=complexity,
+        max_nesting_depth=max_depth,
+        longest_function_lines=0,
+        nested_loop_count=nested_loops,
+        type_hint_coverage=1.0,
+        syntax_valid=True,
+    )
+
+
 def analyze_static(code: str, filename: str = "", language: str = "") -> StaticAnalysisResult:
     """Run deterministic AST + OWASP static analysis on source code."""
     lang = (language or detect_language(code, filename)).lower().strip()
     lines = code.splitlines()
     code_lines = sum(1 for ln in lines if ln.strip() and not ln.strip().startswith(("#", "//")))
 
-    findings: list[Finding] = []
-    syntax_valid = True
-    syntax_error = ""
-    fn_count = 0
-    cls_count = 0
-    complexity = 1
-    max_depth = 0
-    longest_fn = 0
-    nested_loops = 0
-    type_cov = 1.0
-
     if lang == "python":
-        try:
-            tree = ast.parse(code)
-            visitor = _PythonAstVisitor()
-            visitor.visit(tree)
-            fn_count = visitor.function_count
-            cls_count = visitor.class_count
-            complexity = visitor.complexity
-            max_depth = visitor.max_depth
-            longest_fn = visitor.longest_function_lines
-            nested_loops = visitor.nested_loops
-            type_cov = (
-                round(visitor.annotated_params / visitor.total_params, 2)
-                if visitor.total_params > 0
-                else 1.0
-            )
-            findings.extend(visitor.findings)
-        except SyntaxError as exc:
-            syntax_valid = False
-            syntax_error = f"Line {exc.lineno}: {exc.msg}"
-            findings.append(
-                Finding(
-                    id="SYN-001",
-                    severity="critical",
-                    category="bug",
-                    line=exc.lineno or 1,
-                    title="Python Syntax Error",
-                    description=syntax_error,
-                    recommendation="Fix syntax before running or deploying this module.",
-                    source="static-ast",
-                )
-            )
+        metrics, findings = _collect_python_metrics(code, len(lines), code_lines)
     else:
-        # Generic brace/branch heuristic for JS/TS/Java/Go/C++
-        fn_count = len(re.findall(r"\b(function\s+\w+|def\s+\w+|func\s+\w+|=>\s*\{)", code))
-        cls_count = len(re.findall(r"\bclass\s+\w+", code))
-        complexity = 1 + len(re.findall(r"\b(if|else if|elif|for|while|case|catch|\?\s*:|&&|\|\|)\b", code))
-        depth = 0
-        for ch in code:
-            if ch == "{":
-                depth += 1
-                max_depth = max(max_depth, depth)
-            elif ch == "}":
-                depth = max(0, depth - 1)
-        nested_loops = len(re.findall(r"\b(for|while)\b[^{]*\{[^}]*\b(for|while)\b", code, re.S))
+        metrics = _collect_generic_metrics(code, lang, len(lines), code_lines)
+        findings = []
 
     findings.extend(_scan_regex_rules(code, start_idx=len(findings) + 1))
-    metrics = StaticMetrics(
-        language=lang,
-        total_lines=len(lines),
-        code_lines=code_lines,
-        function_count=fn_count,
-        class_count=cls_count,
-        cyclomatic_complexity=complexity,
-        max_nesting_depth=max_depth,
-        longest_function_lines=longest_fn,
-        nested_loop_count=nested_loops,
-        type_hint_coverage=type_cov,
-        syntax_valid=syntax_valid,
-        syntax_error=syntax_error,
-    )
     scores = _compute_scores(metrics, findings)
     return StaticAnalysisResult(metrics=metrics, findings=findings, scores=scores)
 
