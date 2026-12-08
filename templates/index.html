@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ app_name }} — Hybrid AST, Security &amp; Gemini Code Auditor</title>
+  <link rel="stylesheet" href="/static/css/app.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-orb"></div>
+      <div>
+        <h1>{{ app_name }}</h1>
+        <p>Deterministic AST + OWASP Security + Gemini AI Refactor + Live Sandbox Verification</p>
+      </div>
+    </div>
+    <div class="topbar-badges">
+      <span class="pill {{ 'safe' if gemini_configured else 'warn' }}">
+        {{ 'Gemini AI Ready (' + gemini_model + ')' if gemini_configured else 'Offline AST Fallback Mode' }}
+      </span>
+      <span class="pill info" id="engine-mode-pill">Hybrid Engine: Standby</span>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Presets Strip -->
+    <section class="preset-bar">
+      <span class="preset-label">1-Click Hackathon Demo Presets:</span>
+      <div id="preset-buttons" class="preset-buttons"></div>
+    </section>
+
+    <section class="workspace-grid">
+      <!-- Left: Input Console -->
+      <div class="panel input-panel">
+        <div class="panel-header">
+          <h2>Source Target</h2>
+          <div class="input-tabs">
+            <button class="tab-pill active" data-mode="paste" onclick="switchInputMode('paste', this)">Paste Code</button>
+            <button class="tab-pill" data-mode="github" onclick="switchInputMode('github', this)">GitHub Repo / File</button>
+            <button class="tab-pill" data-mode="upload" onclick="switchInputMode('upload', this)">Upload File</button>
+          </div>
+        </div>
+
+        <div id="mode-paste" class="input-mode active">
+          <div class="row-2">
+            <div>
+              <label class="field-label" for="filename-input">Filename (optional)</label>
+              <input id="filename-input" type="text" value="checkout_service.py" placeholder="e.g. service.py" />
+            </div>
+            <div>
+              <label class="field-label" for="lang-select">Language</label>
+              <select id="lang-select">
+                <option value="">Auto-detect</option>
+                <option value="python">Python</option>
+                <option value="javascript">JavaScript</option>
+                <option value="typescript">TypeScript</option>
+                <option value="java">Java</option>
+                <option value="go">Go</option>
+              </select>
+            </div>
+          </div>
+          <label class="field-label" for="code-input">Source Code</label>
+          <textarea id="code-input" spellcheck="false" placeholder="Paste your Python, JS, TS, Java, or Go code here..."></textarea>
+        </div>
+
+        <div id="mode-github" class="input-mode">
+          <label class="field-label" for="github-url-input">Public GitHub Repository or File URL</label>
+          <input id="github-url-input" type="text" placeholder="https://github.com/owner/repo or https://github.com/owner/repo/blob/main/app.py" />
+          <p class="hint">Scans up to 5 source files in a public repo, ranks security/complexity hotspots, and deep-audits the highest-risk file.</p>
+        </div>
+
+        <div id="mode-upload" class="input-mode">
+          <label class="field-label" for="file-upload-input">Select Source File (.py, .js, .ts, .java, .go)</label>
+          <input id="file-upload-input" type="file" accept=".py,.js,.ts,.jsx,.tsx,.java,.go,.cpp,.c" />
+          <p class="hint">Max file size: 200 KB UTF-8 source file.</p>
+        </div>
+
+        <div class="options-row">
+          <label class="check-item"><input type="checkbox" id="opt-gemini" checked /> Gemini AI Deep Refactor</label>
+          <label class="check-item"><input type="checkbox" id="opt-sandbox" checked /> Live Sandbox Pytest Proof</label>
+        </div>
+
+        <div class="action-row">
+          <button id="btn-audit" class="btn btn-primary" onclick="runAudit()">Run Hybrid Audit &amp; Auto-Refactor</button>
+          <button id="btn-report" class="btn" onclick="downloadReport()" disabled>Download Report (.md)</button>
+        </div>
+      </div>
+
+      <!-- Right: Score Radar & Metrics -->
+      <div class="panel summary-panel">
+        <div class="panel-header">
+          <h2>Health Score &amp; Complexity Impact</h2>
+          <span id="sandbox-badge" class="pill info">Sandbox: Waiting</span>
+        </div>
+
+        <div class="score-hero">
+          <div class="score-box">
+            <div class="score-title">Before</div>
+            <div class="score-number warn-text" id="score-before">--</div>
+            <div class="score-sub" id="complexity-before">Complexity: --</div>
+          </div>
+          <div class="score-arrow">→</div>
+          <div class="score-box">
+            <div class="score-title">After Refactor</div>
+            <div class="score-number safe-text" id="score-after">--</div>
+            <div class="score-sub" id="complexity-after">Complexity: --</div>
+          </div>
+          <div class="radar-wrap" id="radar-wrap">
+            <svg id="radar-svg" viewBox="0 0 260 220" width="260" height="220"></svg>
+          </div>
+        </div>
+
+        <div class="bigo-card">
+          <div><span class="muted">Time Complexity:</span> <strong id="bigo-time">--</strong></div>
+          <div><span class="muted">Space Complexity:</span> <strong id="bigo-space">--</strong></div>
+          <p id="exec-summary" class="summary-text">Click <strong>Run Hybrid Audit &amp; Auto-Refactor</strong> or choose a demo preset to inspect AST metrics, OWASP risks, Big-O improvements, side-by-side diff, and live sandbox test results.</p>
+        </div>
+
+        <ul id="highlights-list" class="highlights-list"></ul>
+      </div>
+    </section>
+
+    <!-- Bottom Detailed Results Tabs -->
+    <section class="panel results-panel">
+      <div class="panel-header">
+        <div class="output-tabs">
+          <button class="tab-pill active" data-out="out-diff" onclick="switchOutputTab('out-diff', this)">Side-by-Side Diff</button>
+          <button class="tab-pill" data-out="out-findings" onclick="switchOutputTab('out-findings', this)">Security &amp; AST Findings (<span id="findings-count">0</span>)</button>
+          <button class="tab-pill" data-out="out-tests" onclick="switchOutputTab('out-tests', this)">Generated Unit Tests &amp; Sandbox</button>
+          <button class="tab-pill" data-out="out-repo" onclick="switchOutputTab('out-repo', this)">GitHub Repo Hotspots</button>
+        </div>
+        <div class="copy-actions">
+          <button class="btn btn-sm" onclick="copyRefactoredCode()">Copy Improved Code</button>
+          <button class="btn btn-sm" onclick="downloadRefactoredCode()">Download Improved File</button>
+        </div>
+      </div>
+
+      <div id="out-diff" class="output-pane active">
+        <div id="diff-container" class="diff-container">
+          <div class="empty-state">Run an audit to compare Original vs AI-Refactored code line by line.</div>
+        </div>
+      </div>
+
+      <div id="out-findings" class="output-pane">
+        <div id="findings-container" class="findings-grid">
+          <div class="empty-state">No findings yet.</div>
+        </div>
+      </div>
+
+      <div id="out-tests" class="output-pane">
+        <div class="tests-layout">
+          <div>
+            <h3>Auto-Generated Unit Tests</h3>
+            <pre id="tests-code" class="code-block"># Generated pytest / unit tests will appear here.</pre>
+          </div>
+          <div>
+            <h3>Isolated Sandbox Execution Log</h3>
+            <pre id="sandbox-output" class="code-block">Sandbox output will appear here for Python targets.</pre>
+          </div>
+        </div>
+      </div>
+
+      <div id="out-repo" class="output-pane">
+        <div id="repo-container">
+          <div class="empty-state">Scan a public GitHub repository URL to rank its hotspot files.</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>
